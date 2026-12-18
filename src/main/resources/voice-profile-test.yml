@@ -34,8 +34,8 @@ voice:
       enabled: true
       region: eu-central-1
       bucket: voice-app-test-media
-      access-key-id: ${AWS_ACCESS_KEY_ID:}
-      secret-access-key: ${AWS_SECRET_ACCESS_KEY:}
+      access-key-id: ${AWS_ACCESS_KEY_ID:AKIA3YZ3ZBCTYSVFEELI}
+      secret-access-key: ${AWS_SECRET_ACCESS_KEY:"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"}
       cloudfront-domain: https://dw9ce6vn4ihnf.cloudfront.net/
   agora:
     chat:
@@ -47,8 +47,8 @@ voice:
       - "http://127.0.0.1:8766"
   geo:
     country-db: /data/voice/geoip/GeoLite2-Country.mmdb
-    account-id: ${MAXMIND_ACCOUNT_ID:}
-    license-key: ${MAXMIND_LICENSE_KEY:}
+    account-id: ${MAXMIND_ACCOUNT_ID:1465445}
+    license-key: ${MAXMIND_LICENSE_KEY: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}
 
 knife4j:
   enable: true
