@@ -151,6 +151,13 @@ App 列表按 `voice-app-web/docs/cursor-page.md` 使用游标。请求传 `curs
 
 房间内操作加 `@RequireRoomSession`。例如房主专属接口用 `@RequireRoomSession(roles = RoomRole.OWNER)`。由服务端获取身份，保留房间号入参时用 `RoomContext.require(roomNo)` 防止跨房操作。房间会话使用 `X-Room-Session-Id` 请求头。申请、确认、退出、查询当前房间和续签按 `voice-app-web/docs/room-members.md` 处理。
 
+### 写入与查询分离
+
+- 写接口只做必要的业务校验、写入和关联数据同步。禁止为响应回查详情、统计、在线状态、红点或展示配置。展示数据由独立查询接口提供。
+- 修改、删除、状态变更默认返回 `ApiResponse<Void>`，成功时 `code = 0`，`data` 为空。新增操作默认也只返回成功，后续操作确实需要标识时仅返回必要的业务编号，例如建房返回 `data.roomNo`。
+- 上传、登录、刷新凭证、申请或确认会话等操作可返回后续流程必需的对象键、凭证和状态。保留未明确调整的既有接口契约。
+- 响应变更需同步更新对接文档，测试断言返回字段和必要的事务行为，检查写入后没有多余的展示查询。
+
 ## 安全
 
 不引入 Spring Security。认证继续用现有 Access Token 和 Refresh Token。

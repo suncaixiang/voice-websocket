@@ -132,7 +132,7 @@ Access Token 大约 30 分钟过期。**已经连上的 socket 不靠 Token 续�
 
 ### moment_publish_result（服务端 → 动态作者）
 
-带图动态审核结束或人工改判改变发布结果时发送。按字符串 `eventId` 去重。`data.momentId` 对应发布响应的 `data.id`。
+带图动态审核结束或人工改判改变发布结果时发送。按字符串 `eventId` 去重。`data.momentId` 对应动态列表项的 `id`。发布接口成功时不返回动态 ID。
 
 ```json
 {
