@@ -1,0 +1,11 @@
+target/
+logs/
+.idea/
+*.iml
+.env
+*.log
+.DS_Store
+.cursor/
+.admin-bootstrap-password
+*.pem
+config/voice-agora.yml

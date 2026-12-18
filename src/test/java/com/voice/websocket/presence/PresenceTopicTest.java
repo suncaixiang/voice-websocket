@@ -1,0 +1,98 @@
+package com.voice.websocket.presence;
+
+import com.voice.infrastructure.config.RedisConfig;
+import com.voice.infrastructure.redis.RoomRedisKeys;
+import com.voice.user.model.PresenceKickNotice;
+import com.voice.user.service.UserPresenceService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 验证真实频道的消息边界和订阅生命周期。
+ *
+ * @author scx
+ */
+class PresenceTopicTest {
+    /** 两个频道共用客户端，各自注销自己的监听器。 */
+    @Test
+    @EnabledIfSystemProperty(named = "voice.test.redis.port", matches = "[0-9]+")
+    void deliversFramesAndRemovesListeners() {
+        RedisProperties properties = new RedisProperties();
+        properties.setHost("127.0.0.1");
+        properties.setPort(Integer.parseInt(System.getProperty("voice.test.redis.port")));
+        var redis = new RedisConfig().redissonClient(properties);
+        try {
+            PresenceConnections sockets = mock(PresenceConnections.class);
+            UserPresenceService presence = mock(UserPresenceService.class);
+            String prefix = "it:" + UUID.randomUUID();
+            when(presence.kickChannel()).thenReturn(prefix + ":kick");
+            when(presence.pushChannel()).thenReturn(prefix + ":push");
+            PresenceKickListener kick = new PresenceKickListener();
+            PresencePushListener push = new PresencePushListener();
+            for (Object listener : List.of(kick, push)) {
+                ReflectionTestUtils.setField(listener, "redis", redis);
+                ReflectionTestUtils.setField(listener, "connections", sockets);
+                ReflectionTestUtils.setField(listener, "presence", presence);
+            }
+            RoomRouteRegistry routes = new RoomRouteRegistry(sockets);
+            RoomRouteSynchronizer synchronizer = new RoomRouteSynchronizer(sockets, routes, redis);
+            PresenceRoomListener rooms = new PresenceRoomListener();
+            ReflectionTestUtils.setField(rooms, "registry", routes);
+            ReflectionTestUtils.setField(rooms, "synchronizer", synchronizer);
+            ReflectionTestUtils.setField(rooms, "redis", redis);
+            ReflectionTestUtils.setField(rooms, "connections", sockets);
+            ReflectionTestUtils.setField(rooms, "presence", presence);
+            ReflectionTestUtils.setField(rooms, "json", new com.fasterxml.jackson.databind.ObjectMapper());
+            rooms.subscribe();
+            PresenceConnection member = new PresenceConnection("c", "01234567", "login", 9000);
+            when(sockets.registered(member)).thenReturn(true);
+            String key = RoomRedisKeys.user(member.userId());
+            redis.<String, String>getMap(key).putAll(Map.of("room", "1234567", "login", "login", "joined", "1"));
+            // 同账号多条连接只取一份状态，但只能恢复匹配本次登录的连接。
+            PresenceConnection replaced = new PresenceConnection("old", member.userId(), "other", 9000);
+            when(sockets.registered(replaced)).thenReturn(true);
+            synchronizer.restoreBatch(List.of(member, replaced));
+            assertTrue(routes.contains("1234567", member));
+            assertFalse(routes.contains("1234567", replaced));
+            redis.getKeys().delete(key);
+            String closed = """
+                    {"eventType":"ROOM_DISSOLVED","version":1,"roomNo":"1234567"}
+                    """;
+            var channel = redis.getTopic(presence.pushChannel() + ":room");
+            channel.publish(closed);
+            verify(sockets, timeout(3000)).send(member, closed);
+            rooms.unsubscribe();
+            assertEquals(0, channel.countListeners());
+            kick.subscribe();
+            push.subscribe();
+            // 模拟业务层 直接发布的原始文本，帧内容中的分隔符必须保留。
+            String frame = "{\"text\":\"a|b\"}";
+            redis.getTopic(presence.pushChannel()).publish("01234567|" + frame);
+            verify(sockets, timeout(3000)).sendToAccount("01234567", frame);
+            push.unsubscribe();
+            assertEquals(0, redis.getTopic(presence.pushChannel()).countListeners());
+
+            PresenceKickNotice notice = new PresenceKickNotice("01234567", "new", PresenceKickNotice.REPLACED);
+            redis.getTopic(presence.kickChannel()).publish(notice.payload());
+            verify(sockets, timeout(3000)).kick(notice);
+            kick.unsubscribe();
+            assertEquals(0, redis.getTopic(presence.kickChannel()).countListeners());
+        } finally {
+            redis.shutdown();
+        }
+    }
+}

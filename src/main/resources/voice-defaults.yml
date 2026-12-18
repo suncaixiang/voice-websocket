@@ -1,0 +1,114 @@
+spring:
+  servlet:
+    multipart:
+      max-file-size: -1
+      max-request-size: -1
+  jackson:
+    time-zone: GMT+3
+    serialization:
+      write-dates-as-timestamps: false
+  datasource:
+    hikari:
+      connection-init-sql: "SET time_zone = '+03:00'"
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+    banner: false
+
+server:
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+      force-response: true
+  tomcat:
+    max-http-form-post-size: 6MB
+    max-swallow-size: 6MB
+
+voice:
+  auth:
+    # 不透明 Token 不使用 JWT。这个值只用来加密刷新重试的短期缓存。
+    jwt-secret: ""
+    allow-dev-adapter: false
+    dev-secret: ""
+    google:
+      client-ids: ""
+    apple:
+      client-ids: ""
+    facebook:
+      app-id: ""
+      app-secret: ""
+  security:
+    trust-forwarded: false
+    token:
+      access-token-ttl: 30m
+      refresh-token-ttl: 30d
+      session-ttl: 30d
+      access-token-grace-period: 120s
+      renewal-interval: 5m
+      refresh-replay-detection: true
+      redis-key-prefix: "auth:app:"
+      refresh-used-ttl: 24h
+      refresh-idempotency-ttl: 60s
+      refresh-rate-limit: 30
+      refresh-rate-window: 1m
+      renewal-skip-paths: []
+  docs:
+    enabled: false
+  presence:
+    heartbeat-interval: 30s
+    connection-ttl: 90s
+    cleanup-interval: 30s
+    cleanup-batch-size: 500
+    cleanup-max-batches: 20
+    cleanup-budget-ms: 100
+    kick-channel: presence:kick
+    online-scan-limit: 10000
+    redis-key-prefix: "{presence}:"
+  content-security:
+    enabled: false
+    region: eu-central-1
+    endpoint: green-cip-vpc.eu-central-1.aliyuncs.com
+    service: postImageCheckByVL_global
+    role-name: ""
+    disable-imds-v1: true
+    connect-timeout-millis: 3000
+    read-timeout-millis: 6000
+  storage:
+    s3:
+      enabled: false
+      region: eu-central-1
+      bucket: ""
+      access-key-id: ""
+      secret-access-key: ""
+      cloudfront-domain: ""
+  agora:
+    chat:
+      app-id: ""
+      app-certificate: ""
+      rest-host: ""
+      user-token-ttl: 24h
+      app-token-ttl: 24h
+      connect-timeout-millis: 3000
+      read-timeout-millis: 6000
+
+knife4j:
+  enable: false
+  production: true
+  setting:
+    language: zh_cn
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

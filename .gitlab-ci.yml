@@ -1,0 +1,9 @@
+# 依赖 voice-common、voice-core。发布到 GitLab Maven 之后，这里才能解析 com.voice 依赖。
+# 只验证，不部署。令牌使用 CI_JOB_TOKEN，不写进仓库。
+stages:
+  - verify
+
+verify:
+  image: maven:3.9.9-eclipse-temurin-21
+  script:
+    - mvn -B verify

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter>
+    <!--
+      Lombok 把 lombok.Generated 标在方法上。SpotBugs 4.9 的 Annotation 过滤只认类注解，
+      所以按访问器方法名排除「暴露内部可变对象」。记录组件的访问器不使用 get/set/is 前缀，不在此列。
+    -->
+    <Match>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+        <Method name="~^(get|set|is)[A-Z].*"/>
+    </Match>
+    <!-- 存量基线：类 + 缺陷模式。新类不要加到这里。同一类上该模式的新增缺陷仍被豁免。 -->
+</FindBugsFilter>

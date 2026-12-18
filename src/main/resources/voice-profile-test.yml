@@ -1,0 +1,63 @@
+spring:
+  datasource:
+    url: "${DB_URL:jdbc:mysql://10.10.1.205:3306/voice?useUnicode=true&characterEncoding=utf8&connectionTimeZone=GMT%2B3&serverTimezone=GMT%2B3}"
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:pu4w5gGSHhsXzW6}
+  data:
+    redis:
+      host: ${REDIS_HOST:10.10.1.205}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:pu4w5gGSHhsXzW6}
+
+voice:
+  auth:
+    jwt-secret: test-only-jwt-secret-0123456789abcd
+    allow-dev-adapter: true
+    dev-secret: test-dev-secret
+    google:
+      client-ids: "405473595182-nffbai407i57afv11jkhsbjkf2srp2nt.apps.googleusercontent.com,405473595182-suu21kvr0n40msulj3obuc38vpphnves.apps.googleusercontent.com,405473595182-h4ts874qub5539ldrjk23hn3m1hml09c.apps.googleusercontent.com"
+    apple:
+      client-ids: com.zele.livechat
+    facebook:
+      app-id: "29276286048700775"
+      app-secret: ${FACEBOOK_APP_SECRET:6ac2f4ec34d8c89e2394a9b40962eba8}
+  security:
+    trust-forwarded: true
+  docs:
+    enabled: true
+  content-security:
+    enabled: true
+    endpoint: green-cip-vpc.eu-central-1.aliyuncs.com
+    role-name: role-aeryn-test-cert-sync
+  storage:
+    s3:
+      enabled: true
+      region: eu-central-1
+      bucket: voice-app-test-media
+      access-key-id: ${AWS_ACCESS_KEY_ID:}
+      secret-access-key: ${AWS_SECRET_ACCESS_KEY:}
+      cloudfront-domain: https://dw9ce6vn4ihnf.cloudfront.net/
+  agora:
+    chat:
+      app-id: "0260ee3d65324045a66880ad7c101a80"
+      app-certificate: "1c39a24ffed144c2b758dad27581ddad"
+      rest-host: a71.easemob.com
+  web:
+    cors-origins:
+      - "http://127.0.0.1:8766"
+  geo:
+    country-db: /data/voice/geoip/GeoLite2-Country.mmdb
+    account-id: ${MAXMIND_ACCOUNT_ID:}
+    license-key: ${MAXMIND_LICENSE_KEY:}
+
+knife4j:
+  enable: true
+  production: false
+  setting:
+    language: zh_cn
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

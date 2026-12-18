@@ -1,0 +1,58 @@
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+voice:
+  auth:
+    jwt-secret: ${VOICE_JWT_SECRET}
+    allow-dev-adapter: false
+    dev-secret: ""
+    google:
+      client-ids: ${GOOGLE_CLIENT_IDS:}
+    apple:
+      client-ids: ${APPLE_CLIENT_IDS:}
+    facebook:
+      app-id: ${FACEBOOK_APP_ID:}
+      app-secret: ${FACEBOOK_APP_SECRET:}
+  security:
+    trust-forwarded: true
+  docs:
+    enabled: false
+  content-security:
+    enabled: ${CONTENT_SECURITY_ENABLED:false}
+    endpoint: ${CONTENT_SECURITY_ENDPOINT:green-cip-vpc.eu-central-1.aliyuncs.com}
+    role-name: ${CONTENT_SECURITY_ROLE_NAME:}
+  storage:
+    s3:
+      enabled: ${AWS_S3_ENABLED:false}
+      region: ${AWS_S3_REGION:}
+      bucket: ${AWS_S3_BUCKET:}
+      access-key-id: ${AWS_ACCESS_KEY_ID:}
+      secret-access-key: ${AWS_SECRET_ACCESS_KEY:}
+      cloudfront-domain: ${AWS_CLOUDFRONT_DOMAIN:}
+  agora:
+    chat:
+      app-id: ${AGORA_CHAT_APP_ID:}
+      app-certificate: ${AGORA_CHAT_APP_CERTIFICATE:}
+      rest-host: ${AGORA_CHAT_REST_HOST:}
+  geo:
+    country-db: /data/voice/geoip/GeoLite2-Country.mmdb
+    account-id: ${MAXMIND_ACCOUNT_ID:}
+    license-key: ${MAXMIND_LICENSE_KEY:}
+
+knife4j:
+  enable: false
+  production: true
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
