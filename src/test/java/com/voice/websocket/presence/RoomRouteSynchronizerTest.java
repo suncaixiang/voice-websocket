@@ -36,11 +36,12 @@ class RoomRouteSynchronizerTest {
         PresenceConnections connections = mock(PresenceConnections.class);
         RedissonClient redis = mock(RedissonClient.class);
         var synchronizer = new RoomRouteSynchronizer(connections, new RoomRouteRegistry(connections), redis);
-        when(connections.snapshot()).thenThrow(new IllegalStateException()).thenReturn(List.of());
+        var members = org.mockito.Mockito.mock(org.redisson.api.RMap.class);
+        when(redis.getMap(anyString())).thenThrow(new IllegalStateException()).thenReturn(members);
         assertThrows(IllegalStateException.class, () -> synchronizer.refresh("0123456"));
         synchronizer.refresh("0123456");
-        verify(connections, times(2)).snapshot();
-        verifyNoInteractions(redis);
+        verify(redis, times(2)).getMap(com.voice.infrastructure.redis.RoomRedisKeys.members("0123456"));
+        verifyNoInteractions(connections);
     }
 
     /** 201 个账号各有两条连接，仍只应分成两批且每个账号只读一次。 */

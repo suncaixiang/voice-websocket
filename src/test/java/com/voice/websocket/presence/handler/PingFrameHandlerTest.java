@@ -7,6 +7,7 @@ import com.voice.websocket.presence.PresenceConnections;
 import com.voice.websocket.presence.PresenceFrame;
 import com.voice.websocket.presence.PresenceFrameType;
 import com.voice.websocket.presence.PresenceFrames;
+import com.voice.websocket.presence.RoomHeartbeat;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.socket.CloseStatus;
@@ -29,6 +30,9 @@ import static org.mockito.Mockito.when;
  * @author scx
  */
 class PingFrameHandlerTest {
+    /** 独立验证只有已接受的心跳才触发房间操作。 */
+    private final RoomHeartbeat rooms = mock(RoomHeartbeat.class);
+
     @Test
     void acceptedPingSendsPong() throws Exception {
         UserPresenceService presence = mock(UserPresenceService.class);
@@ -42,7 +46,9 @@ class PingFrameHandlerTest {
         PresenceConnection connection = new PresenceConnection("c1", "11", "sess", 9_000);
         handler.handle(session, connection, new PresenceFrame());
         assertEquals(9_100L, connection.expireAt());
-        verify(session).sendMessage(any(TextMessage.class));
+        var order = org.mockito.Mockito.inOrder(session, rooms);
+        order.verify(session).sendMessage(any(TextMessage.class));
+        order.verify(rooms).renew(connection);
         verify(connections, never()).reject(any(), anyString(), any());
     }
 
@@ -57,6 +63,7 @@ class PingFrameHandlerTest {
         handler.handle(session, connection, new PresenceFrame());
         verify(connections).reject(eq(connection), anyString(), any(CloseStatus.class));
         verify(session, never()).sendMessage(any());
+        org.mockito.Mockito.verifyNoInteractions(rooms);
     }
 
     @Test
@@ -64,12 +71,13 @@ class PingFrameHandlerTest {
         assertEquals(PresenceFrameType.PING, new PingFrameHandler().type());
     }
 
-    private static PingFrameHandler handler(UserPresenceService presence, PresenceConnections connections,
+    private PingFrameHandler handler(UserPresenceService presence, PresenceConnections connections,
                                            PresenceFrames frames) {
         PingFrameHandler handler = new PingFrameHandler();
         ReflectionTestUtils.setField(handler, "presence", presence);
         ReflectionTestUtils.setField(handler, "connections", connections);
         ReflectionTestUtils.setField(handler, "frames", frames);
+        ReflectionTestUtils.setField(handler, "roomHeartbeat", rooms);
         return handler;
     }
 }

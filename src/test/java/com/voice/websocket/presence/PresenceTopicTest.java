@@ -61,6 +61,11 @@ class PresenceTopicTest {
             PresenceConnection member = new PresenceConnection("c", "01234567", "login", 9000);
             when(sockets.registered(member)).thenReturn(true);
             String key = RoomRedisKeys.user(member.userId());
+            var beats = redis.<String>getScoredSortedSet(RoomRedisKeys.HEARTBEAT);
+            beats.add(System.currentTimeMillis() + 60000, member.userId());
+            var roster = redis.<String, String>getMap(RoomRedisKeys.members("1234567"));
+            roster.put(member.userId(), "member");
+            when(sockets.account(member.userId())).thenReturn(List.of(member));
             redis.<String, String>getMap(key).putAll(Map.of("room", "1234567", "login", "login", "joined", "1"));
             // 同账号多条连接只取一份状态，但只能恢复匹配本次登录的连接。
             PresenceConnection replaced = new PresenceConnection("old", member.userId(), "other", 9000);
@@ -68,6 +73,21 @@ class PresenceTopicTest {
             synchronizer.restoreBatch(List.of(member, replaced));
             assertTrue(routes.contains("1234567", member));
             assertFalse(routes.contains("1234567", replaced));
+            // 过期、解散时不再恢复。遗漏的进房事件仅需查看本房在线成员。
+            beats.add(1, member.userId());
+            synchronizer.refresh("1234567");
+            assertFalse(routes.contains("1234567", member));
+            beats.add(System.currentTimeMillis() + 60000, member.userId());
+            synchronizer.refresh("1234567");
+            assertTrue(routes.contains("1234567", member));
+            var marker = redis.<String>getBucket(RoomRedisKeys.closed("1234567"));
+            marker.set("1");
+            synchronizer.restore(member);
+            assertFalse(routes.contains("1234567", member));
+            marker.delete();
+            synchronizer.restore(member);
+            beats.remove(member.userId());
+            roster.delete();
             redis.getKeys().delete(key);
             String closed = """
                     {"eventType":"ROOM_DISSOLVED","version":1,"roomNo":"1234567"}

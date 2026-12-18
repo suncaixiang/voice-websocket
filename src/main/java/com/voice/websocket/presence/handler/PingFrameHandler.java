@@ -8,6 +8,7 @@ import com.voice.websocket.presence.PresenceConnections;
 import com.voice.websocket.presence.PresenceFrame;
 import com.voice.websocket.presence.PresenceFrameType;
 import com.voice.websocket.presence.PresenceFrames;
+import com.voice.websocket.presence.RoomHeartbeat;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -29,6 +30,9 @@ public class PingFrameHandler implements PresenceFrameHandler {
     /** 本机连接。 */
     @Resource
     private PresenceConnections connections;
+    /** 连接心跳成功后独立处理在房续期。 */
+    @Resource
+    private RoomHeartbeat roomHeartbeat;
     /** JSON 帧。 */
     @Resource
     private PresenceFrames frames;
@@ -54,6 +58,8 @@ public class PingFrameHandler implements PresenceFrameHandler {
         if (session.isOpen()) {
             // 连接已在关闭时再写会抛异常。pong 丢了，下一次心跳还会来。
             session.sendMessage(new TextMessage(frames.pong(beat.expireAt())));
+            // 先完成连接应答，房间续期不阻塞本次 pong。
+            roomHeartbeat.renew(connection);
         }
     }
 }

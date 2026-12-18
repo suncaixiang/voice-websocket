@@ -1,10 +1,13 @@
 package com.voice.websocket.presence;
 
 import com.voice.infrastructure.redis.RoomRedisKeys;
+import org.redisson.api.BatchOptions;
 import org.redisson.api.RFuture;
 import org.redisson.api.RedissonClient;
+import org.redisson.api.redisnode.RedisNodes;
 import org.springframework.stereotype.Component;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -49,10 +52,7 @@ class RoomRouteSynchronizer {
 
     /** 重连时只恢复相同登录已经确认的房间。 */
     public void restore(PresenceConnection connection) {
-        long sequence = connection.nextRoute();
-        Map<String, String> state = redis.<String, String>getMap(RoomRedisKeys.user(connection.userId()))
-                .getAll(Set.of("room", "login", "joined"));
-        registry.bind(connection, state, sequence);
+        restoreBatch(List.of(connection));
     }
 
     /** 只检查本机连接，按账号合并同一用户的多条连接，每批最多 200 个账号。 */
@@ -75,8 +75,56 @@ class RoomRouteSynchronizer {
                     .getAllAsync(Set.of("room", "login", "joined")));
         }
         batch.execute();
+        Map<String, Map<String, String>> verified = verifiedRooms(states);
         tickets.forEach((connection, ticket) ->
-                registry.bind(connection, states.get(connection.userId()).toCompletableFuture().join(), ticket));
+                registry.bind(connection, verified.getOrDefault(connection.userId(), Map.of()), ticket));
+    }
+
+    /** 按当前房间复核登录、关闭标记和心跳，分批恢复时不把已切房连接挂回旧房间。 */
+    private Map<String, Map<String, String>> verifiedRooms(Map<String, RFuture<Map<String, String>>> states) {
+        Map<String, String> candidates = new ConcurrentHashMap<>();
+        states.forEach((user, state) -> {
+            var fields = state.toCompletableFuture().join();
+            if (fields.containsKey("joined") && fields.containsKey("room")) {
+                candidates.put(user, fields.get("room"));
+            }
+        });
+        if (candidates.isEmpty()) {
+            return Map.of();
+        }
+        // 首批只用于定位房间。第二批原子重读账号索引，过期、切房或解散一律不恢复。
+        var batch = redis.createBatch(BatchOptions.defaults().executionMode(BatchOptions.ExecutionMode.IN_MEMORY_ATOMIC));
+        Map<String, RFuture<Boolean>> closed = new ConcurrentHashMap<>();
+        Map<String, RFuture<Double>> deadlines = new ConcurrentHashMap<>();
+        var beats = batch.<String>getScoredSortedSet(RoomRedisKeys.HEARTBEAT);
+        candidates.forEach((user, room) -> {
+            closed.computeIfAbsent(room, id -> batch.getBucket(RoomRedisKeys.closed(id)).isExistsAsync());
+            deadlines.put(user, beats.getScoreAsync(user));
+            states.put(user, batch.<String, String>getMap(RoomRedisKeys.user(user))
+                    .getAllAsync(Set.of("room", "login", "joined")));
+        });
+        batch.execute();
+        var time = redis.getRedisNodes(RedisNodes.SINGLE).getInstance().time();
+        long now = time.getSeconds() * 1000L + time.getMicroseconds() / 1000;
+        Map<String, Map<String, String>> verified = new ConcurrentHashMap<>();
+        candidates.forEach((user, room) -> {
+            Double deadline = deadlines.get(user).join();
+            var state = states.get(user).join();
+            if (deadline != null && deadline > now && !closed.get(room).join() && room.equals(state.get("room"))) {
+                verified.put(user, state);
+            }
+        });
+        return verified;
+    }
+
+    /** 仅合并该房间的旧路由和已确认成员，补齐漏进和漏退的本机连接。 */
+    private void restoreRoom(String room) {
+        Set<PresenceConnection> local = new HashSet<>(registry.localMembers(room));
+        // 按房间成员哈希分批遍历，单次缺帧不再扫描所有本机连接。
+        for (String user : redis.<String, String>getMap(RoomRedisKeys.members(room)).keySet(BATCH_SIZE)) {
+            local.addAll(connections.account(user));
+        }
+        restoreBatch(List.copyOf(local));
     }
 
     /** 同一房间的并发修复等待已在进行的一批，失败后允许重新发起。 */
@@ -88,7 +136,7 @@ class RoomRouteSynchronizer {
             return;
         }
         try {
-            restoreAll();
+            restoreRoom(room);
             current.complete(null);
         } catch (RuntimeException ex) {
             current.completeExceptionally(ex);

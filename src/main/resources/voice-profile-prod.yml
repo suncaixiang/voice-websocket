@@ -35,7 +35,7 @@ voice:
       region: ${AWS_S3_REGION:}
       bucket: ${AWS_S3_BUCKET:}
       access-key-id: ${AWS_ACCESS_KEY_ID:AKIA3YZ3ZBCTYSVFEELI}
-      secret-access-key: ${AWS_SECRET_ACCESS_KEY:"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"}
+      secret-access-key: ${AWS_SECRET_ACCESS_KEY:nJkqSxHxr4+wt7t7BT2IrLeakPVfyDgY+RMWXlji}
       cloudfront-domain: ${AWS_CLOUDFRONT_DOMAIN:}
   agora:
     chat:

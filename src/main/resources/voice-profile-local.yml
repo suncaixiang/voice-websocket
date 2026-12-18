@@ -31,7 +31,7 @@ voice:
       region: eu-central-1
       bucket: voice-app-test-media
       access-key-id: ${AWS_ACCESS_KEY_ID:AKIA3YZ3ZBCTYSVFEELI}
-      secret-access-key: ${AWS_SECRET_ACCESS_KEY:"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"}
+      secret-access-key: ${AWS_SECRET_ACCESS_KEY:nJkqSxHxr4+wt7t7BT2IrLeakPVfyDgY+RMWXlji}
       cloudfront-domain: https://dw9ce6vn4ihnf.cloudfront.net/
   agora:
     chat:

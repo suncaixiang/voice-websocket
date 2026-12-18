@@ -47,6 +47,10 @@
         </dependency>
         <dependency>
             <groupId>com.voice</groupId>
+            <artifactId>voice-core-room</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.voice</groupId>
             <artifactId>voice-common-web</artifactId>
         </dependency>
         <dependency>

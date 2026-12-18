@@ -45,9 +45,19 @@ class RoomRouteRegistry {
         return routes.containsKey(room) && version > versions.getOrDefault(room, 0L) + 1;
     }
 
+    /** 复制本机该房间已登记的连接，包含可能漏掉退房事件的连接。 */
+    Set<PresenceConnection> localMembers(String room) {
+        return Set.copyOf(routes.getOrDefault(room, Set.of()));
+    }
+
+    /** 只读已确认的本机路由，未进房时无需查询 Redis。 */
+    String currentRoom(PresenceConnection connection) {
+        return reverse.get(connection.connectionId());
+    }
+
     /** 发送前再次排除已经切房的连接。 */
     boolean contains(String room, PresenceConnection member) {
-        return room.equals(reverse.get(member.connectionId()));
+        return room.equals(currentRoom(member));
     }
 
     /** 同步维护两个方向的路由，网络发送不占用索引锁。 */
