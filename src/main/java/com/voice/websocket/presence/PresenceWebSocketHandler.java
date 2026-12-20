@@ -85,12 +85,11 @@ public class PresenceWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
-        PresenceConnection connection = connections.get(session);
+        PresenceConnection connection = connections.detach(session);
         if (connection == null) {
             // 踢人、过期和关机在关 socket 前已经摘掉登记。回调里再查不到，避免把同一次断开做两遍。
             return;
         }
-        connections.remove(connection.connectionId());
         try {
             presence.disconnect(connection.userId(), connection.sessionId(), connection.connectionId());
         } catch (RuntimeException ex) {

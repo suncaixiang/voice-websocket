@@ -1,10 +1,8 @@
 package com.voice.websocket.presence;
 
-import com.voice.websocket.presence.handler.PresenceFrameDispatcher;
-import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
-import java.util.Set;
 import com.voice.user.model.PresenceKickNotice;
 import com.voice.user.service.UserPresenceService;
+import com.voice.websocket.presence.handler.PresenceFrameDispatcher;
 import jakarta.annotation.Resource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,10 +11,7 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
-import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 本机 WebSocket 连接。踢人和关机只动这里登记过的 socket。
@@ -28,12 +23,17 @@ import java.util.concurrent.ConcurrentHashMap;
 public class PresenceConnections {
     /** 日志。 */
     private static final Logger LOG = LoggerFactory.getLogger(PresenceConnections.class);
-    /** 连接编号到本机连接。 */
-    private final ConcurrentHashMap<String, PresenceConnection> byId = new ConcurrentHashMap<>();
-    /** socket 主键到连接编号。 */
-    private final ConcurrentHashMap<String, String> bySession = new ConcurrentHashMap<>();
-    /** 连接编号到底层 socket。 */
-    private final ConcurrentHashMap<String, WebSocketSession> sockets = new ConcurrentHashMap<>();
+
+    /** 连接和发送队列在同一条登记中发布。 */
+    private final PresenceConnectionIndex index = new PresenceConnectionIndex();
+    /** 登记后所有帧都经本机写线程发送。 */
+    private final PresenceSender sender = new PresenceSender(index);
+
+    /** 连接清理完成后关闭工作线程。 */
+    @jakarta.annotation.PreDestroy
+    void stop() {
+        sender.stop();
+    }
 
     /** JSON 帧。 */
     @Resource
@@ -47,8 +47,6 @@ public class PresenceConnections {
         removal.set(listener);
     }
 
-    /** 账号维度索引，单推和踢人只访问目标连接。 */
-    private final ConcurrentHashMap<String, Set<PresenceConnection>> byUser = new ConcurrentHashMap<>();
     /** 单连接发送超时，毫秒。 */
     @org.springframework.beans.factory.annotation.Value("${voice.ws.send-timeout-ms:10000}")
     private int timeout = 10000;
@@ -63,25 +61,19 @@ public class PresenceConnections {
      * @param session    底层 socket
      */
     public void add(PresenceConnection connection, WebSocketSession session) {
-        byId.put(connection.connectionId(), connection);
-        bySession.put(session.getId(), connection.connectionId());
-        // hello、pong、业务推送和踢人共用一个串行发送队列。
-        sockets.put(connection.connectionId(), new ConcurrentWebSocketSessionDecorator(session, timeout, buffer));
-        byUser.compute(connection.userId(), (user, current) -> {
-            Set<PresenceConnection> entries = current == null ? ConcurrentHashMap.newKeySet() : current;
-            entries.add(connection);
-            return entries;
-        });
+        var queue = sender.queue(connection, session, timeout, buffer);
+        index.add(new PresenceConnectionIndex.Entry(connection, queue, session.getId()));
     }
 
     /** 断开时先移除连接登记，禁止迟到快照在 socket 释放前重新绑定。 */
     boolean registered(PresenceConnection connection) {
-        return connection.equals(byId.get(connection.connectionId())) && socket(connection) != null;
+        return index.find(connection) != null;
     }
 
     /** 已摘除的连接不再接收入站应答。 */
     public WebSocketSession socket(PresenceConnection connection) {
-        return sockets.get(connection.connectionId());
+        var entry = index.find(connection);
+        return entry == null ? null : entry.socket();
     }
 
     /** 所有出站消息复用登记时的发送队列，已移除的连接不再发应答。 */
@@ -95,43 +87,46 @@ public class PresenceConnections {
 
     /** 只返回本机目标账号连接的快照。 */
     List<PresenceConnection> account(String userId) {
-        return List.copyOf(byUser.getOrDefault(userId, Set.of()));
+        return index.account(userId);
     }
 
     /**
      * 按 socket 取本机连接。
      */
     public PresenceConnection get(WebSocketSession session) {
-        if (session == null) {
-            // 传输错误可能拿不到 socket，不能当成已登记连接去断 Redis。
-            return null;
-        }
-        String connectionId = bySession.get(session.getId());
-        if (connectionId == null) {
-            // 关闭前已经摘过登记。再查到就会把同一次断开做两遍。
-            return null;
-        }
-        return byId.get(connectionId);
+        var entry = index.find(session);
+        return entry == null ? null : entry.connection();
     }
 
     /**
      * 去掉一条本机登记。不断 Redis。
      */
     public void remove(String connectionId) {
-        // 先摘编号。关闭回调再按 socket 查时这条已经不算在线，避免重复断 Redis。
-        PresenceConnection removed = byId.remove(connectionId);
-        if (removed != null) {
-            removal.get().accept(removed);
-            byUser.computeIfPresent(removed.userId(), (user, entries) -> {
-                entries.remove(removed);
-                return entries.isEmpty() ? null : entries;
-            });
+        discard(index.remove(connectionId));
+    }
+
+    /** 回调可能与主动关闭并发，只有成功摘除者负责全站断开。 */
+    PresenceConnection detach(WebSocketSession session) {
+        return discard(index.remove(session));
+    }
+
+    /** 底层连接已断开，仅清理路由和待发送队列。 */
+    private PresenceConnection discard(PresenceConnectionIndex.Entry entry) {
+        if (entry == null) {
+            return null;
         }
-        WebSocketSession session = sockets.remove(connectionId);
-        if (session != null) {
-            // 反向索引只在 socket 还在时才有。已被别的路径摘掉就不必再动。
-            bySession.remove(session.getId());
+        entry.socket().discard();
+        removal.get().accept(entry.connection());
+        return entry.connection();
+    }
+
+    /** 先取得唯一关闭权，再在索引锁外通知路由表。 */
+    private PresenceConnectionIndex.Entry claim(PresenceConnection connection) {
+        var entry = index.remove(connection);
+        if (entry != null) {
+            removal.get().accept(connection);
         }
+        return entry;
     }
 
     /**
@@ -177,6 +172,10 @@ public class PresenceConnections {
      */
     public void disconnectAll(UserPresenceService presence) {
         for (PresenceConnection connection : snapshot()) {
+            var entry = claim(connection);
+            if (entry == null) {
+                continue;
+            }
             try {
                 // 在线状态在 Redis。关机不摘的话，别的实例还会把人当成在线。
                 presence.disconnect(connection.userId(), connection.sessionId(), connection.connectionId());
@@ -185,7 +184,7 @@ public class PresenceConnections {
                 LOG.error("presence disconnect on shutdown failed", ex);
             }
             // 关码表示服务端离开。kick 仍发未授权，客户端不要拿旧连接自动重连。
-            close(connection, PresenceKickNotice.UNAUTHORIZED, CloseStatus.GOING_AWAY);
+            sender.terminate(entry, frames.kick(PresenceKickNotice.UNAUTHORIZED), CloseStatus.GOING_AWAY);
         }
     }
 
@@ -193,8 +192,7 @@ public class PresenceConnections {
      * 本机当前登记的连接。
      */
     public List<PresenceConnection> snapshot() {
-        // 踢人和关闭会改映射。遍历副本，避免边关边迭代。
-        return new ArrayList<>(byId.values());
+        return index.snapshot();
     }
 
     /**
@@ -224,51 +222,21 @@ public class PresenceConnections {
         close(connection, reason, status);
     }
 
-    /** 向本机仍打开的连接推送，单次失败不改变在线状态。 */
+    /** 通用帧仅发送给当前登录对应的连接。 */
     void send(PresenceConnection connection, String payload) {
-        WebSocketSession session = sockets.get(connection.connectionId());
-        if (session == null || !session.isOpen()) {
-            // 连接正在关闭时再写会抛异常。推送不改在线状态，丢掉这一帧即可。
-            return;
-        }
-        try {
-            session.sendMessage(new TextMessage(payload));
-        } catch (org.springframework.web.socket.handler.SessionLimitExceededException ex) {
-            // 已经超过缓冲或时间限制的连接不能继续入队，由关闭回调释放在线状态。
-            try {
-                session.close(ex.getStatus());
-            } catch (IOException failure) {
-                LOG.warn("慢连接关闭失败", failure);
-            }
-        } catch (IOException | RuntimeException ex) {
-            // 单条写失败不关连接，避免客户端把推送失败当成被踢。
-            LOG.warn("presence push send failed", ex);
-        }
+        sendWhen(connection, new TextMessage(payload), () -> true);
     }
 
-    /** 先解除本机登记再关连接，避免关闭回调重复清理。 */
+    /** 房间帧入队后仍可能切房，写出前由路由表复核原会话。 */
+    void sendWhen(PresenceConnection connection, TextMessage message, java.util.function.BooleanSupplier valid) {
+        sender.sendWhen(connection, message, valid);
+    }
+
+    /** 只向已取得关闭权的旧连接投递终止帧。 */
     private void close(PresenceConnection connection, String reason, CloseStatus status) {
-        WebSocketSession session = sockets.get(connection.connectionId());
-        // 先摘登记再关 socket。关闭回调进来时已经查不到，不会再断一次 Redis。
-        remove(connection.connectionId());
-        if (session == null) {
-            // 编号还在时 socket 可能已被别的路径拿走，没有可关的连接。
-            return;
-        }
-        if (session.isOpen()) {
-            try {
-                // 关了之后原因帧发不出去，客户端就不知道不要自动重连。
-                session.sendMessage(new TextMessage(frames.kick(reason)));
-            } catch (IOException | RuntimeException ex) {
-                // 原因帧失败也要关，否则这条连接还挂在本机。
-                LOG.warn("presence kick send failed", ex);
-            }
-        }
-        try {
-            session.close(status);
-        } catch (IOException ex) {
-            // 对端已断时 close 会失败。登记已经摘了，不必再抛。
-            LOG.warn("presence close failed", ex);
+        var entry = claim(connection);
+        if (entry != null) {
+            sender.terminate(entry, frames.kick(reason), status);
         }
     }
 }

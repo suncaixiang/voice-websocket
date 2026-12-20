@@ -66,7 +66,7 @@ class PresenceTopicTest {
             var roster = redis.<String, String>getMap(RoomRedisKeys.members("1234567"));
             roster.put(member.userId(), "member");
             when(sockets.account(member.userId())).thenReturn(List.of(member));
-            redis.<String, String>getMap(key).putAll(Map.of("room", "1234567", "login", "login", "joined", "1"));
+            redis.<String, String>getMap(key).putAll(Map.of("room", "1234567", "login", "login", "joined", "1", "sid", "session"));
             // 同账号多条连接只取一份状态，但只能恢复匹配本次登录的连接。
             PresenceConnection replaced = new PresenceConnection("old", member.userId(), "other", 9000);
             when(sockets.registered(replaced)).thenReturn(true);
@@ -86,15 +86,29 @@ class PresenceTopicTest {
             assertFalse(routes.contains("1234567", member));
             marker.delete();
             synchronizer.restore(member);
+            // 订阅恢复后即使房间没有下一条事件，客户端也能收到主动同步提示。
+            when(sockets.snapshot()).thenReturn(List.of(member, replaced));
+            rooms.recoverRoutes();
+            String sync = "{\"eventType\":\"ROOM_SYNC_REQUIRED\",\"roomNo\":\"1234567\"}";
+            verify(sockets).send(member, sync);
+            verify(sockets, org.mockito.Mockito.never()).send(replaced, sync);
+            String change = """
+                    {"eventType":"ROOM_INFO_CHANGED","version":1,"roomNo":"1234567","data":{"announcement":null}}
+                    """;
+            redis.getTopic(presence.pushChannel() + ":room").publish(change);
+            verify(sockets, timeout(3000)).sendWhen(org.mockito.ArgumentMatchers.eq(member), org.mockito.ArgumentMatchers.argThat(message -> change.equals(message.getPayload())), org.mockito.ArgumentMatchers.any());
+            verify(sockets, org.mockito.Mockito.never()).sendWhen(org.mockito.ArgumentMatchers.eq(replaced), org.mockito.ArgumentMatchers.argThat(message -> change.equals(message.getPayload())), org.mockito.ArgumentMatchers.any());
             beats.remove(member.userId());
             roster.delete();
             redis.getKeys().delete(key);
             String closed = """
-                    {"eventType":"ROOM_DISSOLVED","version":1,"roomNo":"1234567"}
+                    {"eventType":"ROOM_DISSOLVED","version":2,"roomNo":"1234567"}
                     """;
             var channel = redis.getTopic(presence.pushChannel() + ":room");
             channel.publish(closed);
-            verify(sockets, timeout(3000)).send(member, closed);
+            verify(sockets, timeout(3000)).sendWhen(org.mockito.ArgumentMatchers.eq(member),
+                    org.mockito.ArgumentMatchers.argThat(message -> closed.equals(message.getPayload())),
+                    org.mockito.ArgumentMatchers.any());
             rooms.unsubscribe();
             assertEquals(0, channel.countListeners());
             kick.subscribe();
@@ -112,6 +126,57 @@ class PresenceTopicTest {
             kick.unsubscribe();
             assertEquals(0, redis.getTopic(presence.kickChannel()).countListeners());
         } finally {
+            redis.shutdown();
+        }
+    }
+
+    /** 首条入房事件完全丢失时，第二页同分候选也能恢复，恢复不会代替用户续期。 */
+    @Test
+    @EnabledIfSystemProperty(named = "voice.test.redis.port", matches = "[0-9]+")
+    void recoversMissedJoinAcrossEqualScores() {
+        RedisProperties properties = new RedisProperties();
+        properties.setHost("127.0.0.1");
+        properties.setPort(Integer.parseInt(System.getProperty("voice.test.redis.port")));
+        properties.setDatabase(7);
+        var redis = new RedisConfig().redissonClient(properties);
+        String prefix = UUID.randomUUID().toString();
+        String user = prefix + "z";
+        var beats = redis.<String>getScoredSortedSet(RoomRedisKeys.HEARTBEAT);
+        var state = redis.<String, String>getMap(RoomRedisKeys.user(user));
+        Map<String, Double> scores = new java.util.HashMap<>();
+        try {
+            var sockets = mock(PresenceConnections.class);
+            var member = new PresenceConnection("c", user, "login", 9000);
+            when(sockets.account(user)).thenReturn(List.of(member));
+            when(sockets.registered(member)).thenReturn(true);
+            var registry = new RoomRouteRegistry(sockets);
+            var sync = new RoomRouteSynchronizer(sockets, registry, redis);
+            state.putAll(Map.of("room", "0234567", "login", "login", "joined", "1", "sid", "first"));
+            double deadline = System.currentTimeMillis() + 45000;
+            for (int i = 0; i < 200; i++) {
+                scores.put(prefix + i, deadline);
+            }
+            scores.put(user, deadline);
+            beats.addAll(scores);
+            var missing = sync.missingRoutes();
+            assertEquals(List.of(member), missing);
+            sync.restoreBatch(missing);
+            assertTrue(sync.missingRoutes().isEmpty());
+            var original = registry.recipients("0234567", 1).get(member);
+            assertTrue(original.getAsBoolean());
+            sync.defer(List.of(member));
+            assertFalse(original.getAsBoolean());
+            state.put("sid", "second");
+            sync.restoreBatch(sync.due());
+            assertFalse(original.getAsBoolean());
+            assertTrue(registry.guard("0234567", member).getAsBoolean());
+            assertTrue(sync.due().isEmpty());
+            assertEquals(deadline, beats.getScore(user));
+        } finally {
+            if (!scores.isEmpty()) {
+                beats.removeAll(scores.keySet());
+            }
+            state.delete();
             redis.shutdown();
         }
     }

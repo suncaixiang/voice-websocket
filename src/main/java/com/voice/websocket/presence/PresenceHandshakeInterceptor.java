@@ -3,7 +3,6 @@ package com.voice.websocket.presence;
 import com.voice.common.security.BearerTokens;
 import com.voice.common.error.BizException;
 import com.voice.common.error.ErrorCode;
-import com.voice.user.dataobject.UserAccountDO;
 import com.voice.user.enums.AccountStatus;
 import com.voice.user.manager.LoginSessions;
 import com.voice.user.service.AccountService;
@@ -47,13 +46,13 @@ public class PresenceHandshakeInterceptor implements HandshakeInterceptor {
         try {
             // 握手不是业务操作，不滑动续期，避免长连接把登录会话一直续下去。
             LoginSessions.AuthenticatedSession authed = loginSessions.authenticateSession(accessToken(request), false);
-            UserAccountDO account = accounts.getByUserId(authed.userId());
-            if (account == null || AccountStatus.CANCELLED.matches(account.getStatus())) {
+            String status = accounts.loginStatus(authed.userId());
+            if (status == null || AccountStatus.CANCELLED.matches(status)) {
                 // 注销账号还可能带着旧 token。没有可用账号不能升级成长连接。
                 reject(response, HttpStatus.UNAUTHORIZED);
                 return false;
             }
-            if (AccountStatus.BANNED.matches(account.getStatus())) {
+            if (AccountStatus.BANNED.matches(status)) {
                 // 封禁和凭证失效分开。403 让客户端不要当成 token 过期去刷新。
                 reject(response, HttpStatus.FORBIDDEN);
                 return false;

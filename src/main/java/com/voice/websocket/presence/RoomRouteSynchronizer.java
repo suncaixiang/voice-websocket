@@ -7,12 +7,16 @@ import org.redisson.api.RedissonClient;
 import org.redisson.api.redisnode.RedisNodes;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
 /**
@@ -22,6 +26,8 @@ import java.util.stream.Collectors;
  */
 @Component
 class RoomRouteSynchronizer {
+    /** 日志仅记录批次规模和异常类型。 */
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RoomRouteSynchronizer.class);
     /** 每条流水线限制账号数，避免重连时堆积过多命令。 */
     private static final int BATCH_SIZE = 200;
     /** 读取本机仍登记的连接。 */
@@ -33,16 +39,30 @@ class RoomRouteSynchronizer {
     /** 同房版本缺口共享一次修复，不持有网络调用期间的路由锁。 */
     private final Map<String, CompletableFuture<Void>> repairs = new ConcurrentHashMap<>();
 
+    /** 只记录本机失败的账号，成功或断开后移除。 */
+    private final Map<String, Retry> retries = new ConcurrentHashMap<>();
+    /** 有效期和心跳共同决定临期检测窗口。 */
+    @org.springframework.beans.factory.annotation.Value("${voice.room.member-ttl-ms:90000}")
+    private long memberTtl = 90000;
+    /** 心跳间隔与 hello 使用同一项配置。 */
+    @org.springframework.beans.factory.annotation.Value("${voice.presence.heartbeat-interval:30s}")
+    private Duration heartbeat = Duration.ofSeconds(30);
+
+    /**
+     * 同一账号的多条连接共用下一次重试。
+     *
+     * @author scx
+     */
+    private record Retry(
+            /** 本轮已安排的重试次数。 */ int attempts,
+            /** 本机下一次重试时间，毫秒。 */ long due) {
+    }
+
     /** 注册表和连接池由本机全部恢复入口共享。 */
     RoomRouteSynchronizer(PresenceConnections connections, RoomRouteRegistry registry, RedissonClient redis) {
         this.connections = connections;
         this.registry = registry;
         this.redis = redis;
-    }
-
-    /** 重订阅可能遗漏进房事件，需核对本机所有登录。 */
-    void restoreAll() {
-        restoreBatch(connections.snapshot());
     }
 
     /** 仅核对发生进退房的账号。 */
@@ -66,22 +86,55 @@ class RoomRouteSynchronizer {
 
     /** 预约序号后再排入同一条 Redis 流水线，所有网络读取都在锁外。 */
     private void restoreUsers(Map<String, List<PresenceConnection>> groups, List<String> users) {
-        var batch = redis.createBatch();
         Map<PresenceConnection, Long> tickets = new ConcurrentHashMap<>();
+        Map<String, Retry> pending = new ConcurrentHashMap<>();
+        for (String user : users) {
+            pending.computeIfAbsent(user, retries::get);
+            groups.get(user).forEach(connection -> tickets.put(connection, connection.nextRoute()));
+        }
+        try {
+            Set<String> moving = new HashSet<>();
+            var verified = load(users, moving);
+            tickets.forEach((connection, ticket) -> {
+                if (moving.contains(connection.userId())) {
+                    // 只有连续切房的账号需要重试，其他账号仍可正常绑定。
+                    registry.suspend(connection, ticket);
+                } else {
+                    registry.bind(connection, verified.getOrDefault(connection.userId(), Map.of()), ticket);
+                }
+            });
+            moving.forEach(this::retry);
+            // 较早发起的读取不能删掉并发失败后新登记的重试。
+            pending.forEach(retries::remove);
+        } catch (RuntimeException ex) {
+            // 本批状态不明，不能当成已退出，也不能阻碍下一个独立批次。
+            tickets.forEach(registry::suspend);
+            users.forEach(this::retry);
+            LOG.warn("房间路由读取失败 count={} type={}",
+                    users.size(), ex.getClass().getSimpleName());
+        }
+    }
+
+    /** 先定位当前房间，再复核会话。两次之间切房时按新房间重读一次。 */
+    private Map<String, Map<String, String>> load(List<String> users, Set<String> moved) {
+        var batch = redis.createBatch();
         Map<String, RFuture<Map<String, String>>> states = new ConcurrentHashMap<>();
         for (String user : users) {
-            groups.get(user).forEach(connection -> tickets.put(connection, connection.nextRoute()));
             states.put(user, batch.<String, String>getMap(RoomRedisKeys.user(user))
-                    .getAllAsync(Set.of("room", "login", "joined")));
+                    .getAllAsync(Set.of("room", "login", "joined", "sid")));
         }
         batch.execute();
-        Map<String, Map<String, String>> verified = verifiedRooms(states);
-        tickets.forEach((connection, ticket) ->
-                registry.bind(connection, verified.getOrDefault(connection.userId(), Map.of()), ticket));
+        Map<String, Map<String, String>> verified = verifiedRooms(states, moved);
+        if (!moved.isEmpty()) {
+            states.keySet().retainAll(moved);
+            moved.clear();
+            verified.putAll(verifiedRooms(states, moved));
+        }
+        return verified;
     }
 
     /** 按当前房间复核登录、关闭标记和心跳，分批恢复时不把已切房连接挂回旧房间。 */
-    private Map<String, Map<String, String>> verifiedRooms(Map<String, RFuture<Map<String, String>>> states) {
+    private Map<String, Map<String, String>> verifiedRooms(Map<String, RFuture<Map<String, String>>> states, Set<String> moved) {
         Map<String, String> candidates = new ConcurrentHashMap<>();
         states.forEach((user, state) -> {
             var fields = state.toCompletableFuture().join();
@@ -101,16 +154,17 @@ class RoomRouteSynchronizer {
             closed.computeIfAbsent(room, id -> batch.getBucket(RoomRedisKeys.closed(id)).isExistsAsync());
             deadlines.put(user, beats.getScoreAsync(user));
             states.put(user, batch.<String, String>getMap(RoomRedisKeys.user(user))
-                    .getAllAsync(Set.of("room", "login", "joined")));
+                    .getAllAsync(Set.of("room", "login", "joined", "sid")));
         });
         batch.execute();
-        var time = redis.getRedisNodes(RedisNodes.SINGLE).getInstance().time();
-        long now = time.getSeconds() * 1000L + time.getMicroseconds() / 1000;
+        long now = redisTime();
         Map<String, Map<String, String>> verified = new ConcurrentHashMap<>();
         candidates.forEach((user, room) -> {
             Double deadline = deadlines.get(user).join();
             var state = states.get(user).join();
-            if (deadline != null && deadline > now && !closed.get(room).join() && room.equals(state.get("room"))) {
+            if (state.containsKey("joined") && !room.equals(state.get("room"))) {
+                moved.add(user);
+            } else if (state.containsKey("sid") && deadline != null && deadline > now && !closed.get(room).join()) {
                 verified.put(user, state);
             }
         });
@@ -144,5 +198,79 @@ class RoomRouteSynchronizer {
         } finally {
             repairs.remove(room, current);
         }
+    }
+
+    /** 队列拒绝时先暂停可能失效的路由，下一轮只修复这些账号。 */
+    void defer(Collection<PresenceConnection> local) {
+        for (PresenceConnection connection : local) {
+            registry.suspend(connection, connection.nextRoute());
+            retries.putIfAbsent(connection.userId(), new Retry(0, System.currentTimeMillis()));
+        }
+    }
+
+    /** 重试间隔递增且加入少量抖动，避免大量连接同时恢复。 */
+    private void retry(String user) {
+        retries.compute(user, (ignored, old) -> {
+            int attempts = old == null ? 0 : old.attempts();
+            if (attempts >= 3) {
+                return null;
+            }
+            long delay = switch (attempts) {
+                case 0 -> 1000;
+                case 1 -> 3000;
+                default -> 10000;
+            };
+            return new Retry(attempts + 1, System.currentTimeMillis() + delay + ThreadLocalRandom.current().nextInt(250));
+        });
+    }
+
+    /** 到期时重新查本机登记，不能保存并复用已断开的连接。 */
+    List<PresenceConnection> due() {
+        List<PresenceConnection> local = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        retries.forEach((user, retry) -> {
+            if (retry.due() <= now) {
+                var active = connections.account(user);
+                if (active.isEmpty()) {
+                    retries.remove(user, retry);
+                } else {
+                    local.addAll(active);
+                }
+            }
+        });
+        return local;
+    }
+
+    /** 默认十秒一次，过短的成员有效期下也留出下一次真实心跳时间。 */
+    Duration checkInterval() {
+        return Duration.ofMillis(Math.max(1000L, Math.min(10000L, (memberTtl - heartbeat.toMillis()) / 6)));
+    }
+
+    /** 仅检查临期的房间索引。按偏移取下一批，避免同分账号永远只读第一页。 */
+    List<PresenceConnection> missingRoutes() {
+        long now = redisTime();
+        long interval = checkInterval().toMillis();
+        long start = now + Math.min(memberTtl / 2, heartbeat.toMillis() + interval / 2);
+        long end = Math.min(now + memberTtl, start + 2 * interval);
+        var beats = redis.<String>getScoredSortedSet(RoomRedisKeys.HEARTBEAT);
+        Set<PresenceConnection> local = new HashSet<>(registry.suspended());
+        int offset = 0;
+        Collection<String> users;
+        do {
+            users = beats.valueRange(start, true, end, true, offset, BATCH_SIZE);
+            for (String user : users) {
+                connections.account(user).stream().filter(registry::needsRecovery).forEach(local::add);
+            }
+            offset += users.size();
+        } while (users.size() == BATCH_SIZE);
+        local.removeIf(connection -> retries.containsKey(connection.userId()));
+        LOG.debug("房间临期校准 candidates={} local={}", offset, local.size());
+        return List.copyOf(local);
+    }
+
+    /** 与写入成员截止时间的 Redis 脚本使用同一时钟。 */
+    private long redisTime() {
+        var time = redis.getRedisNodes(RedisNodes.SINGLE).getInstance().time();
+        return time.getSeconds() * 1000L + time.getMicroseconds() / 1000;
     }
 }

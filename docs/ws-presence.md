@@ -51,6 +51,41 @@ S->C  {"type":"kick","reason":"REPLACED"|"LOGOUT"|"UNAUTHORIZED"}
 
 ## 房间广播
 
-默认频道 `{presence}:push:room`。每个事件只发布一条 JSON，使用顶层 `eventType`、`roomNo`、`version` 和 `data`，按原报文下发。连接登记、用户加入及离开时核对已确认的登录编号，按本机房间索引分发。重订阅时恢复路由，版本跳跃时校准名单。`ROOM_DISSOLVED` 只向解散前的本机成员发送一次。`voice.ws.send-timeout-ms` 默认 10000，`voice.ws.buffer-bytes` 默认 524288。超限关闭慢连接。
+默认频道 `{presence}:push:room`。每个事件只发布一条 JSON，使用顶层 `eventType`、`roomNo`、`version` 和 `data`，按原报文下发。连接登记、用户加入及离开时核对已确认的登录编号，按本机房间索引分发。重订阅时恢复路由，版本跳跃时校准名单。`ROOM_DISSOLVED` 只向解散前的本机成员发送一次。`voice.ws.send-timeout-ms` 默认 10000，`voice.ws.buffer-bytes` 默认 524288。每条连接按入队顺序发送，超时从入队算起，字节预算包含正在发送的帧。超时、字节超限、单连接积压超过 1024 帧或发送线程池饱和时关闭对应连接。客户端沿用断线重连与校准流程。
 
-连接恢复按账号去重，每批最多 200 人。重新订阅时校准本机全部连接。版本跳跃时只校准该房间 Redis 成员和本机已有路由涉及的连接，同房间并发修复共享一个结果。恢复前复核登录、进房确认、关闭标记和心跳截止时间。每条连接在读取前领取序号，已断开或已有更新读取的旧结果不再绑定。客户端帧协议不变。
+连接恢复按账号去重，每批最多 200 人。重新订阅时校准本机全部连接。版本跳跃时只校准该房间 Redis 成员和本机已有路由涉及的连接，同房间并发修复共享一个结果。恢复前复核登录、进房确认、关闭标记和心跳截止时间。每条连接在读取前领取序号，已断开或已有更新读取的旧结果不再绑定。订阅恢复后向恢复前或恢复后有房间路由的连接下发 `ROOM_SYNC_REQUIRED`。
+
+房间广播按房号进入四条有界串行队列，同一节点每帧只准备一次。普通帧实际写出前还要匹配原房间会话，退出再加入时会丢弃旧帧。队列饱和时暂停受影响的路由并登记恢复，解散可转入独立终止队列。
+
+读取失败的账号按 1、3、10 秒加少量抖动重试。独立的低频校准会检查仍未确认的连接及临期的房间心跳索引，默认每 10 秒检查剩余 35 至 55 秒的候选。该操作只修复路由，不执行续期。未进房连接的正常心跳不增加房间查询。
+
+## 房间变更推送
+
+### 更新房间展示
+
+```json
+{"eventType":"ROOM_INFO_CHANGED","roomNo":"0123456","version":16,"data":{"changedFields":["roomName","announcement"],"roomName":"Night Talk","announcement":null}}
+```
+
+所有已确认在房的用户（含操作人）接收变更。按当前 `roomNo` 过滤，与成员事件共用顶层数字 `version`，忽略旧版本和重复版本。版本连续时，按 `data.changedFields` 读取 `data` 下的同名字段，直接更新页面，无需逐次查详情。上例修改了名称并清空公告，简介保持不变。
+
+- 显式 `null` 表示清空，图片为空使用占位图。未列出的字段保持原值。忽略不认识的字段。列出的已知字段缺少对应值时，重新请求详情。
+- 基础资料可能包含 `roomName`、`introduction`、`announcement`、`coverUrl`。
+- 封面只推送当前可展示的 `coverUrl`，审核改变展示结果时也会通知。编辑页从详情获取原始 `coverKey`。
+- 其他字段有 `backgroundKey`、`backgroundUrl`、`countryCode`、`seatCount`、`seatMode`、`queueMode`、`accessType`。设置或取消密码会更新 `accessType`，仅改密码不推送。
+
+### 恢复房间状态
+
+```json
+{"eventType":"ROOM_SYNC_REQUIRED","roomNo":"0123456"}
+```
+
+WS 服务恢复订阅后可能发送此帧，没有 `version`。收到本房此帧、普通事件版本跳跃或长连接重连时，先请求 `GET /app/room/current`。返回为空、已切房或原房返回 `40315` 时，只清理原会话。仍在本房时，使用最新会话刷新 `POST /app/room/detail/{roomNo}` 和 `POST /app/room/members` 首页，管理员页已打开时同步刷新 `POST /app/room/admins`。丢弃旧会话的迟到响应。
+
+### 被拉黑退房
+
+```json
+{"eventType":"ROOM_BLACKLISTED","roomNo":"0123456","data":{"sessionId":"sid"}}
+```
+
+此帧单独发给被拉黑者，没有 `version`。仅当 `roomNo` 和 `data.sessionId` 都匹配时，退出 RTC、关闭房间和浮窗，清理本次房间会话及名单，保留登录和 WS 连接。其他成员收到 `ROOM_MEMBER_LEFT`。被拉黑者原为管理员时，还会广播 `ROOM_ADMIN_REMOVED`。

@@ -54,7 +54,7 @@ class RoomRouteSynchronizerTest {
         when(redis.createBatch()).thenReturn(batch);
         when(batch.<String, String>getMap(anyString())).thenReturn(state);
         when(result.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(Map.of()));
-        when(state.getAllAsync(Set.of("room", "login", "joined"))).thenReturn(result);
+        when(state.getAllAsync(Set.of("room", "login", "joined", "sid"))).thenReturn(result);
         var synchronizer = new RoomRouteSynchronizer(connections, new RoomRouteRegistry(connections), redis);
         List<PresenceConnection> local = new ArrayList<>();
         for (int i = 0; i < 201; i++) {
@@ -64,6 +64,34 @@ class RoomRouteSynchronizerTest {
         }
         synchronizer.restoreBatch(local);
         verify(batch, times(2)).execute();
-        verify(state, times(201)).getAllAsync(Set.of("room", "login", "joined"));
+        verify(state, times(201)).getAllAsync(Set.of("room", "login", "joined", "sid"));
+    }
+
+    /** 首批 Redis 读取失败不能中断后续独立批次，也不能清除首批旧路由。 */
+    @Test
+    void isolatesFirstFailedBatch(@Mock RMapAsync<String, String> state,
+            @Mock RFuture<Map<String, String>> result) {
+        var sockets = mock(PresenceConnections.class);
+        when(sockets.registered(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        var redis = mock(RedissonClient.class);
+        var batch = mock(RBatch.class);
+        when(redis.createBatch()).thenThrow(new IllegalStateException()).thenReturn(batch);
+        when(batch.<String, String>getMap(anyString())).thenReturn(state);
+        when(result.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(Map.of()));
+        when(state.getAllAsync(Set.of("room", "login", "joined", "sid"))).thenReturn(result);
+        var routes = new RoomRouteRegistry(sockets);
+        var sync = new RoomRouteSynchronizer(sockets, routes, redis);
+        List<PresenceConnection> local = new ArrayList<>();
+        for (int i = 0; i < 201; i++) {
+            String id = Integer.toString(i);
+            var connection = new PresenceConnection(id, id, "login", 9000);
+            local.add(connection);
+            routes.bind(connection, Map.of("room", "1234567", "login", "login", "joined", "1", "sid", id),
+                    connection.nextRoute());
+        }
+        sync.restoreBatch(local);
+        org.junit.jupiter.api.Assertions.assertEquals(200, routes.suspended().size());
+        org.junit.jupiter.api.Assertions.assertEquals(routes.suspended(), routes.localMembers("1234567"));
+        verify(batch).execute();
     }
 }

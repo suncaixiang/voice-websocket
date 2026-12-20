@@ -9,6 +9,7 @@ spring:
       write-dates-as-timestamps: false
   datasource:
     hikari:
+      pool-name: voice-websocket
       connection-init-sql: "SET time_zone = '+03:00'"
   data:
     redis:

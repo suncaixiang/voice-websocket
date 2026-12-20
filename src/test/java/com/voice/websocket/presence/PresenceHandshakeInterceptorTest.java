@@ -112,7 +112,7 @@ class PresenceHandshakeInterceptorTest {
 
     private static AccountService accounts(UserAccountDO account) {
         AccountService service = mock(AccountService.class);
-        when(service.getByUserId("11")).thenReturn(account);
+        when(service.loginStatus("11")).thenReturn(account == null ? null : account.getStatus());
         return service;
     }
 
