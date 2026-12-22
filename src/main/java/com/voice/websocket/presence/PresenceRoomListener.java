@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.voice.common.text.JsonUtils;
 import com.voice.infrastructure.redis.RoomRedisKeys;
+import com.voice.room.enums.RoomEventType;
 import com.voice.user.service.UserPresenceService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -112,7 +113,7 @@ public class PresenceRoomListener {
                 room = previous.get(i);
             }
             if (room != null && !registry.suspended(connection) && connections.registered(connection)) {
-                var frame = json.createObjectNode().put("eventType", "ROOM_SYNC_REQUIRED").put("roomNo", room);
+                var frame = json.createObjectNode().put("eventType", RoomEventType.ROOM_SYNC_REQUIRED.name()).put("roomNo", room);
                 connections.send(connection, JsonUtils.write(json, frame));
                 notified++;
             }
@@ -135,7 +136,8 @@ public class PresenceRoomListener {
             // 只读取路由字段，转发时保留发布端的原始 JSON 文本。
             var frame = JsonUtils.readRequired(json, payload, ObjectNode.class);
             String room = frame.path("roomNo").asText();
-            String event = frame.path("eventType").asText();
+            // 新版事件在旧节点上仍按普通帧转发，不触发进退房或解散处理。
+            RoomEventType event = RoomEventType.fromName(frame.path("eventType").asText());
             String user = frame.path("data").path("userId").asText();
             long version = frame.path("version").asLong();
             if (room.matches("[0-9]{7}") && version > 0) {
@@ -153,13 +155,13 @@ public class PresenceRoomListener {
      */
     private record Event(
             /** 房间号。 */ String room,
-            /** 帧类型。 */ String type,
+            /** 已识别的帧类型，未知类型保留原始负载。 */ RoomEventType type,
             /** 发生进退房的用户号。 */ String user,
             /** 房间广播版本。 */ long version,
             /** 保留原始协议帧。 */ String payload) {
         /** 只有进房和离房改变用户路由。 */
         boolean membershipChanged() {
-            return "ROOM_MEMBER_JOINED".equals(type) || "ROOM_MEMBER_LEFT".equals(type);
+            return type == RoomEventType.ROOM_MEMBER_JOINED || type == RoomEventType.ROOM_MEMBER_LEFT;
         }
     }
 
@@ -168,7 +170,7 @@ public class PresenceRoomListener {
         try {
             workers.submit(event.room(), () -> deliver(event));
         } catch (TaskRejectedException ex) {
-            if ("ROOM_DISSOLVED".equals(event.type())) {
+            if (event.type() == RoomEventType.ROOM_DISSOLVED) {
                 try {
                     workers.terminate(() -> deliver(event));
                     return;
@@ -187,7 +189,7 @@ public class PresenceRoomListener {
             return;
         }
         try {
-            boolean closed = "ROOM_DISSOLVED".equals(event.type());
+            boolean closed = event.type() == RoomEventType.ROOM_DISSOLVED;
             if (!closed && registry.hasGap(room, event.version())) {
                 synchronizer.refresh(room);
             }

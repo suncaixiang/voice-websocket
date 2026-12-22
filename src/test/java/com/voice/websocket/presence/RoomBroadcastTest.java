@@ -23,15 +23,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @author scx
  */
 class RoomBroadcastTest {
-    /** 每个节点持有一半连接，重复版本不应重复入队。 */
+    /** 每个节点持有一半连接，未知事件仍按原帧转发，重复版本不应重复入队。 */
     @Test
     void deliversInOrderWithOneFramePerNodeAndVersion() throws Exception {
         try (var first = new Node("a"); var second = new Node("b")) {
             List<String> frames = new ArrayList<>();
             for (int version = 1; version <= 10; version++) {
+                String type = version == 5 ? "ROOM_FUTURE_EVENT" : "ROOM_INFO_CHANGED";
                 String frame = """
-                        {"roomNo":"1234567","eventType":"ROOM_INFO_CHANGED","version":%d}
-                        """.formatted(version);
+                        {"roomNo":"1234567","eventType":"%s","version":%d}
+                        """.formatted(type, version);
                 frames.add(frame);
                 first.listener.onMessage(frame);
                 first.listener.onMessage(frame);
