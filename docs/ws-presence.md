@@ -16,6 +16,10 @@ Access Token 30 分钟过期后，已建立的连接靠 sessionId 仍有效维�
 
 帧 `type` 在 `PresenceFrameType`。客户端发来的标 inbound。入站按策略分发：`PresenceFrameHandler` 一个 type 一个类，`PresenceFrameDispatcher` 按 type 查找。现在只有 `PingFrameHandler`。以后加客户端帧：加枚举常量（inbound=true），再加一个 Handler。不认识或还没策略的 type 忽略，不断连接。
 
+## 举报回执
+
+`report_received` 复用用户出站通道。仅此类帧需要客户端持久化后回送 `report_ack`。重连时按接收人、帧类型查询最早未确认记录。确认成功后继续下一条。重复或跨账号确认不改变记录，也不触发补发。确认可早于出站发布回写，确认时清除领取令牌并转为 `ACKED`。其余事件的发布语义保持不变。详见[客户端帧示例](../../voice-app/voice-app-web/docs/report.md#系统受理回执)。
+
 ## 文本 JSON
 
 ```text

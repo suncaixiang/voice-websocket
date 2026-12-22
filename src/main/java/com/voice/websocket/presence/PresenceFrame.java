@@ -8,6 +8,9 @@ package com.voice.websocket.presence;
 public class PresenceFrame {
     /** 帧类型，见 {@link PresenceFrameType}。 */
     private String type;
+    /** 客户端确认的受理事件号。 */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String eventId;
     /** 服务端下发的连接编号。 */
     private String connectionId;
     /** 客户端心跳间隔秒数。 */
@@ -16,6 +19,14 @@ public class PresenceFrame {
     private Long expireAt;
     /** REPLACED、LOGOUT、UNAUTHORIZED。 */
     private String reason;
+
+    public String getEventId() {
+        return eventId;
+    }
+
+    public void setEventId(String eventId) {
+        this.eventId = eventId;
+    }
 
     public String getType() {
         return type;

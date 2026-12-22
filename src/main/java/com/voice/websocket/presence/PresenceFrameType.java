@@ -24,7 +24,11 @@ public enum PresenceFrameType {
     /** 有人关注了当前用户。只出站。 */
     USER_FOLLOWED(false),
     /** 仅向动态作者下发发布结果。 */
-    MOMENT_PUBLISH_RESULT(false);
+    MOMENT_PUBLISH_RESULT(false),
+    /** 举报受理回执。 */
+    REPORT_RECEIVED(false),
+    /** 客户端确认回执已保存。 */
+    REPORT_ACK(true);
 
     /** 是否由客户端发来。 */
     private final boolean fromClient;

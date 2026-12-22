@@ -61,10 +61,10 @@ Access Token 大约 30 分钟过期。**已经连上的 socket 不靠 Token 续�
 
 ## 帧
 
-全部是文本 JSON。客户端只发 `ping`，无需另发订阅帧或用户号。收到消息后先区分顶层字段，忽略不认识的事件和字段。
+全部是文本 JSON。客户端发送 `ping` 保活，收到举报受理回执时再发 `report_ack`，无需另发订阅帧或用户号。收到消息后先区分顶层字段，忽略不认识的事件和字段。
 
 - 有 `eventType` 时按大写房间事件分发。房间帧没有 `type`。有数字 `version` 时按 `roomNo` 和版本去重。`ROOM_SYNC_REQUIRED` 和 `ROOM_BLACKLISTED` 单独处理。
-- 有 `type` 时按小写类型分发。`hello`、`pong`、`kick` 是连接控制帧。`red_dot_changed`、`user_relation_changed`、`user_followed`、`moment_publish_result` 按字符串 `eventId` 去重。
+- 有 `type` 时按小写类型分发。`hello`、`pong`、`kick` 是连接控制帧。`red_dot_changed`、`user_relation_changed`、`user_followed`、`moment_publish_result`、`report_received` 按字符串 `eventId` 去重。
 
 所有业务帧都不能代替 `ping`。心跳维持已确认的房间在线状态，不会延长尚未确认的进房申请。
 
@@ -145,6 +145,10 @@ Access Token 大约 30 分钟过期。**已经连上的 socket 不靠 Token 续�
 - `COMPLETED` 清除上传中状态，刷新动态详情。
 - `FAILED` 移除动态，可选弹窗提示「上传失败」。
 - 离线期间错过通知时，重新进入个人主页或恢复连接后刷新当前主页，无需补弹窗。
+
+### 举报受理回执
+
+收到 `report_received` 后，保存系统消息并发送 `report_ack`。帧示例、去重及重连补发见[举报功能前端对接文档](../../voice-app/voice-app-web/docs/report.md#系统受理回执)。
 
 ### user_relation_changed / user_followed（服务端 → 客户端）
 
@@ -257,7 +261,7 @@ Access Token 大约 30 分钟过期。**已经连上的 socket 不靠 Token 续�
 1. 关注和红点通知用字符串 `eventId` 去重。一次关注可产生多条不同事件，不能按用户号去重。重连后拉取 `GET /app/red-dot/list`。
 2. 忽略其他房间的帧。以当前房间已确认的最新状态为准，忽略重复或更旧的版本。收到更新的 `ROOM_DISSOLVED` 时直接清理，即使版本不连续也不必等待补帧。
 3. 普通房间事件版本出现跳跃、断线重连或恢复浮窗时，请求 `GET /app/room/current`。未确认在房或原房已解散时清理原房。仍在房时使用返回的 `sessionId` 作为 `X-Room-Session-Id`，刷新 `POST /app/room/detail/{roomNo}` 和 `POST /app/room/members` 首页，打开管理员页时再拉 `POST /app/room/admins`。不要用旧请求的响应覆盖新会话。
-4. 名单翻页遇到 `40905` 时清空旧页和游标。恢复时如需新 RTC 凭证，按[房间会话约定](../../voice-app/voice-app-web/docs/room-members.md)向同房续签。服务端不会回放断线期间的事件。
+4. 名单翻页遇到 `40905` 时清空旧页和游标。恢复时如需新 RTC 凭证，按[房间会话约定](../../voice-app/voice-app-web/docs/room-members.md)向同房续签。服务端不会回放断线期间的房间事件。
 
 ## 房间变更推送
 

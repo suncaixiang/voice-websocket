@@ -45,6 +45,9 @@ public class PresenceWebSocketHandler extends TextWebSocketHandler {
     /** 本机实例号。 */
     @Resource
     private PresenceInstance instance;
+    /** 重连后补发当前登录账号的受理回执。 */
+    @Resource
+    private ReportReceiptHandler receipts;
     /** 心跳间隔。 */
     @Resource
     private VoiceProperties properties;
@@ -65,6 +68,7 @@ public class PresenceWebSocketHandler extends TextWebSocketHandler {
             connections.add(connection, session);
             connections.send(connection, frames.hello(connected.connectionId(), heartbeatSeconds(), connected.expireAt()));
             rooms.restore(connection);
+            receipts.resume(connection);
         } catch (BizException ex) {
             // 会话失效或被顶掉时 connect 会拒绝。先发 kick，客户端不要自动重连。
             kickAndClose(session, PresenceKickNotice.UNAUTHORIZED, CloseStatus.POLICY_VIOLATION);
