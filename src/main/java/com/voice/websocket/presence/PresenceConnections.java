@@ -222,6 +222,13 @@ public class PresenceConnections {
         close(connection, reason, status);
     }
 
+    /** 复用同一帧向本机全部登录连接广播，写出前仍由发送队列核对连接登记。 */
+    void broadcast(TextMessage message) {
+        for (var connection : snapshot()) {
+            sendWhen(connection, message, () -> true);
+        }
+    }
+
     /** 通用帧仅发送给当前登录对应的连接。 */
     void send(PresenceConnection connection, String payload) {
         sendWhen(connection, new TextMessage(payload), () -> true);

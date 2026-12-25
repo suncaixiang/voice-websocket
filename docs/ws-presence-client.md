@@ -110,6 +110,14 @@ Access Token 大约 30 分钟过期。**已经连上的 socket 不靠 Token 续�
 
 心跳被拒绝时不会回 `pong`，会先下发 `kick` 再关连接。
 
+### sensitive_words_changed（服务端 → 全部登录连接）
+
+```json
+{"type":"sensitive_words_changed"}
+```
+
+包括游客和房外用户。收到后调用 `POST /app/sensitive-words/list` 全量替换本地词库。没有 `eventId`、版本或词表，无需确认。断线期间不补发，首次连接或重连收到 `hello` 后主动同步。失败保留旧词库，成功得到 `[]` 才清空。详见[敏感词对接](../../voice-app/voice-app-web/docs/sensitive-words.md)。
+
 ### red_dot_changed（服务端 → 客户端）
 
 关注变化后推红点。版本是字符串。人离线时不推，只落 MySQL；登录、重连、回前台仍要 `GET /app/red-dot/list`。

@@ -17,6 +17,8 @@ public enum PresenceFrameType {
     PONG(false),
     /** 踢下线。 */
     KICK(false),
+    /** 词库发生变化，通知客户端重新拉取全部敏感词。 */
+    SENSITIVE_WORDS_CHANGED(false),
     /** 红点变化。只出站。 */
     RED_DOT_CHANGED(false),
     /** 两人关系变化。只出站。 */

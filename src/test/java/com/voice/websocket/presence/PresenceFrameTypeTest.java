@@ -36,6 +36,8 @@ class PresenceFrameTypeTest {
         assertEquals("ping", PresenceFrameType.PING.wire());
         assertEquals("pong", PresenceFrameType.PONG.wire());
         assertEquals("kick", PresenceFrameType.KICK.wire());
+        assertEquals("sensitive_words_changed", PresenceFrameType.SENSITIVE_WORDS_CHANGED.wire());
+        assertFalse(PresenceFrameType.SENSITIVE_WORDS_CHANGED.inbound());
         assertEquals("red_dot_changed", PresenceFrameType.RED_DOT_CHANGED.wire());
         assertEquals("user_relation_changed", PresenceFrameType.USER_RELATION_CHANGED.wire());
         assertEquals("user_followed", PresenceFrameType.USER_FOLLOWED.wire());

@@ -49,6 +49,12 @@ S->C  {"type":"kick","reason":"REPLACED"|"LOGOUT"|"UNAUTHORIZED"}
 
 进程关机时对本实例连接逐个 disconnect。连接默认 90 秒过期。全站索引每 30 秒[按批清理](../../voice-core/docs/presence.md)，默认每批 500 人、每轮最多 20 批，耗时达到 100 毫秒就不再启动下一批。未清完的过期索引不会被计入在线人数。
 
+## 全站敏感词变更
+
+每个实例独立订阅 Redis 频道 `{presence}:sensitive-words`。词库写入提交并完成缓存失效后发布信号。节点复用同一帧 `{"type":"sensitive_words_changed"}` 向本机所有登录连接广播。独立单线程最多再排一轮广播，连续修改可合并。Redis 恢复订阅后再次广播。现有连接的排队、超时和关闭策略保持不变。
+
+客户端登录和重连时主动[拉取全部敏感词](../../voice-app/voice-app-web/docs/sensitive-words.md)。信号不携带词表，无离线回放或确认。
+
 ## 网关
 
 心跳 30 秒，ALB 空闲超时建议 ≥ 90 秒。Nginx：`proxy_http_version 1.1`、`Upgrade`/`Connection`、`proxy_read_timeout` ≥ 120 秒。
