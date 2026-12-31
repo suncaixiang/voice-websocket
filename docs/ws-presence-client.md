@@ -63,7 +63,7 @@ Access Token 大约 30 分钟过期。**已经连上的 socket 不靠 Token 续�
 
 全部是文本 JSON。客户端发送 `ping` 保活，收到举报受理回执时再发 `report_ack`，无需另发订阅帧或用户号。收到消息后先区分顶层字段，忽略不认识的事件和字段。
 
-- 有 `eventType` 时按大写房间事件分发。房间帧没有 `type`。有数字 `version` 时按 `roomNo` 和版本去重。`ROOM_SYNC_REQUIRED`、`ROOM_FORCED_LEAVE` 和 `ROOM_BLACKLISTED` 单独处理。
+- 有 `eventType` 时按大写房间事件分发。房间帧没有 `type`。有数字 `version` 时按 `roomNo` 和版本去重。`ROOM_SYNC_REQUIRED`、`ROOM_KICKED`、`ROOM_FORCED_LEAVE` 和 `ROOM_BLACKLISTED` 单独处理。
 - 有 `type` 时按小写类型分发。`hello`、`pong`、`kick` 是连接控制帧。`red_dot_changed`、`user_relation_changed`、`user_followed`、`moment_publish_result`、`report_received` 按字符串 `eventId` 去重。
 
 所有业务帧都不能代替 `ping`。心跳维持已确认的房间在线状态，不会延长尚未确认的进房申请。
@@ -301,6 +301,16 @@ WS 服务恢复订阅后可能发送此帧，没有 `version`。收到本房此�
 ```
 
 用户单播，未携带版本号。仅当房间号与会话号都匹配时取消待确认、退出 RTC、关闭本次房间及浮窗。保留登录和 WS 连接，不提示具体原因。忽略已切换或重新进房前的旧会话通知。
+
+### 被踢出房间
+
+```json
+{"eventType":"ROOM_KICKED","roomNo":"0123456","data":{"sessionId":"sid","retryAfterSeconds":180}}
+```
+
+仅发给被踢用户，没有 `version`。只在 `roomNo` 和 `data.sessionId` 均匹配时立即退出 RTC、关闭房间及浮窗，丢弃原会话和语音凭证，保留业务登录和 WS 连接。忽略旧会话的迟到通知。此事件与登录控制帧 `type=kick` 分开处理。
+
+按 `data.retryAfterSeconds` 提示本房冷却时间。再次申请或确认时收到 `40323`，按接口返回的剩余秒数更新提示。其他成员仅收到 `ROOM_MEMBER_LEFT`，管理员保留身份。详见[踢出房间](../../voice-app/voice-app-web/docs/room-members.md#踢出房间)。
 
 ### 被拉黑退房
 

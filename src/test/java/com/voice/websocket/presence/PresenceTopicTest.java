@@ -119,6 +119,13 @@ class PresenceTopicTest {
             String frame = "{\"text\":\"a|b\"}";
             redis.getTopic(presence.pushChannel()).publish("01234567|" + frame);
             verify(sockets, timeout(3000)).sendToAccount("01234567", frame);
+            // 房间踢出沿用个人频道，转发原会话及冷却提示，不触发登录下线。
+            String kicked = """
+                    {"eventType":"ROOM_KICKED","roomNo":"1234567","data":{"sessionId":"session","retryAfterSeconds":180}}
+                    """;
+            redis.getTopic(presence.pushChannel()).publish(member.userId() + "|" + kicked);
+            verify(sockets, timeout(3000)).sendToAccount(member.userId(), kicked);
+            verify(sockets, org.mockito.Mockito.never()).kick(org.mockito.ArgumentMatchers.any());
             push.unsubscribe();
             assertEquals(0, redis.getTopic(presence.pushChannel()).countListeners());
 

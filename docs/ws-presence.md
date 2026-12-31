@@ -95,6 +95,14 @@ WS 服务恢复订阅后可能发送此帧，没有 `version`。收到本房此�
 ### 单独通知原会话退出
 
 ```json
+{"eventType":"ROOM_KICKED","roomNo":"0123456","data":{"sessionId":"sid","retryAfterSeconds":180}}
+```
+
+踢出复用个人推送频道，携带原房间会话和本房冷却秒数。仅当房间号与会话号均匹配时退出本次 RTC，保留登录与 WS。其他成员只收到 `ROOM_MEMBER_LEFT`，不撤销管理员身份。处理顺序见[被踢出房间](ws-presence-client.md#被踢出房间)。
+
+### 拉黑导致的退房
+
+```json
 {"eventType":"ROOM_BLACKLISTED","roomNo":"0123456","data":{"sessionId":"sid"}}
 ```
 
