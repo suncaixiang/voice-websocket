@@ -65,6 +65,7 @@ class PresenceTopicTest {
             beats.add(System.currentTimeMillis() + 60000, member.userId());
             var roster = redis.<String, String>getMap(RoomRedisKeys.members("1234567"));
             roster.put(member.userId(), "member");
+            redis.getSet(RoomRedisKeys.blacklist("1234567")).add("ready");
             when(sockets.account(member.userId())).thenReturn(List.of(member));
             redis.<String, String>getMap(key).putAll(Map.of("room", "1234567", "login", "login", "joined", "1", "sid", "session"));
             // 同账号多条连接只取一份状态，但只能恢复匹配本次登录的连接。
@@ -99,6 +100,7 @@ class PresenceTopicTest {
             verify(sockets, timeout(3000)).sendWhen(org.mockito.ArgumentMatchers.eq(member), org.mockito.ArgumentMatchers.argThat(message -> change.equals(message.getPayload())), org.mockito.ArgumentMatchers.any());
             verify(sockets, org.mockito.Mockito.never()).sendWhen(org.mockito.ArgumentMatchers.eq(replaced), org.mockito.ArgumentMatchers.argThat(message -> change.equals(message.getPayload())), org.mockito.ArgumentMatchers.any());
             beats.remove(member.userId());
+            redis.getSet(RoomRedisKeys.blacklist("1234567")).delete();
             roster.delete();
             redis.getKeys().delete(key);
             String closed = """
@@ -151,6 +153,7 @@ class PresenceTopicTest {
             when(sockets.registered(member)).thenReturn(true);
             var registry = new RoomRouteRegistry(sockets);
             var sync = new RoomRouteSynchronizer(sockets, registry, redis);
+            redis.getSet(RoomRedisKeys.blacklist("0234567")).add("ready");
             state.putAll(Map.of("room", "0234567", "login", "login", "joined", "1", "sid", "first"));
             double deadline = System.currentTimeMillis() + 45000;
             for (int i = 0; i < 200; i++) {
@@ -172,10 +175,15 @@ class PresenceTopicTest {
             assertTrue(registry.guard("0234567", member).getAsBoolean());
             assertTrue(sync.due().isEmpty());
             assertEquals(deadline, beats.getScore(user));
+            // 重连时即使成员索引尚未删除，房主已经拉黑也不能恢复房间路由。
+            redis.getSet(RoomRedisKeys.blacklist("0234567")).add(RoomRedisKeys.ownerBlock(user));
+            sync.restoreBatch(List.of(member));
+            assertFalse(registry.guard("0234567", member).getAsBoolean());
         } finally {
             if (!scores.isEmpty()) {
                 beats.removeAll(scores.keySet());
             }
+            redis.getSet(RoomRedisKeys.blacklist("0234567")).delete();
             state.delete();
             redis.shutdown();
         }

@@ -63,7 +63,7 @@ Access Token 大约 30 分钟过期。**已经连上的 socket 不靠 Token 续�
 
 全部是文本 JSON。客户端发送 `ping` 保活，收到举报受理回执时再发 `report_ack`，无需另发订阅帧或用户号。收到消息后先区分顶层字段，忽略不认识的事件和字段。
 
-- 有 `eventType` 时按大写房间事件分发。房间帧没有 `type`。有数字 `version` 时按 `roomNo` 和版本去重。`ROOM_SYNC_REQUIRED` 和 `ROOM_BLACKLISTED` 单独处理。
+- 有 `eventType` 时按大写房间事件分发。房间帧没有 `type`。有数字 `version` 时按 `roomNo` 和版本去重。`ROOM_SYNC_REQUIRED`、`ROOM_FORCED_LEAVE` 和 `ROOM_BLACKLISTED` 单独处理。
 - 有 `type` 时按小写类型分发。`hello`、`pong`、`kick` 是连接控制帧。`red_dot_changed`、`user_relation_changed`、`user_followed`、`moment_publish_result`、`report_received` 按字符串 `eventId` 去重。
 
 所有业务帧都不能代替 `ping`。心跳维持已确认的房间在线状态，不会延长尚未确认的进房申请。
@@ -293,6 +293,14 @@ Access Token 大约 30 分钟过期。**已经连上的 socket 不靠 Token 续�
 ```
 
 WS 服务恢复订阅后可能发送此帧，没有 `version`。收到本房此帧、普通事件版本跳跃或长连接重连时，先请求 `GET /app/room/current`。返回为空、已切房或原房返回 `40315` 时，只清理原会话。仍在本房时，使用最新会话刷新 `POST /app/room/detail/{roomNo}` 和 `POST /app/room/members` 首页，管理员页已打开时同步刷新 `POST /app/room/admins`。丢弃旧会话的迟到响应。
+
+### 强制退出指定会话
+
+```json
+{"eventType":"ROOM_FORCED_LEAVE","roomNo":"0123456","data":{"sessionId":"sid"}}
+```
+
+用户单播，未携带版本号。仅当房间号与会话号都匹配时取消待确认、退出 RTC、关闭本次房间及浮窗。保留登录和 WS 连接，不提示具体原因。忽略已切换或重新进房前的旧会话通知。
 
 ### 被拉黑退房
 

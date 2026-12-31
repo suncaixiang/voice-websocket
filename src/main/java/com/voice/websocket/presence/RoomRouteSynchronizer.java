@@ -1,5 +1,6 @@
 package com.voice.websocket.presence;
 
+import com.voice.room.service.RoomSessionService;
 import com.voice.infrastructure.redis.RoomRedisKeys;
 import org.redisson.api.BatchOptions;
 import org.redisson.api.RFuture;
@@ -26,6 +27,10 @@ import java.util.stream.Collectors;
  */
 @Component
 class RoomRouteSynchronizer {
+    /** 准入缓存缺失时按房间合并回填。 */
+    @jakarta.annotation.Resource
+    private RoomSessionService sessions;
+
     /** 日志仅记录批次规模和异常类型。 */
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RoomRouteSynchronizer.class);
     /** 每条流水线限制账号数，避免重连时堆积过多命令。 */
@@ -147,17 +152,21 @@ class RoomRouteSynchronizer {
         }
         // 首批只用于定位房间。第二批原子重读账号索引，过期、切房或解散一律不恢复。
         var batch = redis.createBatch(BatchOptions.defaults().executionMode(BatchOptions.ExecutionMode.IN_MEMORY_ATOMIC));
+        Map<String, RFuture<List<String>>> admission = new ConcurrentHashMap<>();
         Map<String, RFuture<Boolean>> closed = new ConcurrentHashMap<>();
         Map<String, RFuture<Double>> deadlines = new ConcurrentHashMap<>();
         var beats = batch.<String>getScoredSortedSet(RoomRedisKeys.HEARTBEAT);
         candidates.forEach((user, room) -> {
             closed.computeIfAbsent(room, id -> batch.getBucket(RoomRedisKeys.closed(id)).isExistsAsync());
+            admission.put(user, batch.<String>getSet(RoomRedisKeys.blacklist(room))
+                    .containsEachAsync(List.of("ready", user, RoomRedisKeys.ownerBlock(user))));
             deadlines.put(user, beats.getScoreAsync(user));
             states.put(user, batch.<String, String>getMap(RoomRedisKeys.user(user))
                     .getAllAsync(Set.of("room", "login", "joined", "sid")));
         });
         batch.execute();
         long now = redisTime();
+        var unloaded = new java.util.HashSet<String>();
         Map<String, Map<String, String>> verified = new ConcurrentHashMap<>();
         candidates.forEach((user, room) -> {
             Double deadline = deadlines.get(user).join();
@@ -165,9 +174,17 @@ class RoomRouteSynchronizer {
             if (state.containsKey("joined") && !room.equals(state.get("room"))) {
                 moved.add(user);
             } else if (state.containsKey("sid") && deadline != null && deadline > now && !closed.get(room).join()) {
-                verified.put(user, state);
+                var hits = admission.get(user).join();
+                if (!hits.contains("ready")) {
+                    // 先回填，沿用切房时的二次原子复核，未知状态禁止恢复路由。
+                    unloaded.add(room);
+                    moved.add(user);
+                } else if (!hits.contains(user) && !hits.contains(RoomRedisKeys.ownerBlock(user))) {
+                    verified.put(user, state);
+                }
             }
         });
+        unloaded.forEach(room -> sessions.warmAdmission(room));
         return verified;
     }
 

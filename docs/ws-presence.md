@@ -92,10 +92,16 @@ S->C  {"type":"kick","reason":"REPLACED"|"LOGOUT"|"UNAUTHORIZED"}
 
 WS 服务恢复订阅后可能发送此帧，没有 `version`。收到本房此帧、普通事件版本跳跃或长连接重连时，先请求 `GET /app/room/current`。返回为空、已切房或原房返回 `40315` 时，只清理原会话。仍在本房时，使用最新会话刷新 `POST /app/room/detail/{roomNo}` 和 `POST /app/room/members` 首页，管理员页已打开时同步刷新 `POST /app/room/admins`。丢弃旧会话的迟到响应。
 
-### 被拉黑退房
+### 单独通知原会话退出
 
 ```json
 {"eventType":"ROOM_BLACKLISTED","roomNo":"0123456","data":{"sessionId":"sid"}}
 ```
 
-此帧单独发给被拉黑者，没有 `version`。仅当 `roomNo` 和 `data.sessionId` 都匹配时，退出 RTC、关闭房间和浮窗，清理本次房间会话及名单，保留登录和 WS 连接。其他成员收到 `ROOM_MEMBER_LEFT`。被拉黑者原为管理员时，还会广播 `ROOM_ADMIN_REMOVED`。
+上面是房间黑名单事件。下面是通用强制退房事件，客户端不提示个人拉黑原因。
+
+```json
+{"eventType":"ROOM_FORCED_LEAVE","roomNo":"0123456","data":{"sessionId":"sid"}}
+```
+
+以上两类帧只发给退出者，没有 `version`。仅当 `roomNo` 和 `data.sessionId` 都匹配时，退出 RTC、关闭房间和浮窗，清理本次房间会话及名单，保留登录和 WS 连接。其他成员收到 `ROOM_MEMBER_LEFT`。被拉黑者原为管理员时，还会广播 `ROOM_ADMIN_REMOVED`。
